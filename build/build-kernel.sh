@@ -54,6 +54,7 @@ PIDFD_WAIT=0
 RUNTIME_FIRMWARE=0
 LLVM_IAS_BUILD=0
 SYSTEMPART=0
+STANDARD_MTP=0
 LLVM_BUILD_FIXES=0
 LINKER_FROM=
 
@@ -71,6 +72,7 @@ while [ $# -gt 0 ]; do
         --runtime-firmware) RUNTIME_FIRMWARE=1; shift ;;
         --llvm-ias) LLVM_IAS_BUILD=1; shift ;;
         --systempart) SYSTEMPART=1; shift ;;
+        --standard-mtp) STANDARD_MTP=1; shift ;;
         --llvm-build-fixes) LLVM_BUILD_FIXES=1; shift ;;
         --linker-from) LINKER_FROM="$2"; shift 2 ;;
         --usb-configfs-fix) USB_CONFIGFS_FIX=1; shift ;;
@@ -338,6 +340,7 @@ PATCH_PROFILE="$PROFILE"
 [ "$RUNTIME_FIRMWARE" = 0 ] || PATCH_PROFILE="$PATCH_PROFILE-runtime-firmware"
 [ "$LLVM_IAS_BUILD" = 0 ] || PATCH_PROFILE="$PATCH_PROFILE-llvm-ias"
 [ "$SYSTEMPART" = 0 ] || PATCH_PROFILE="$PATCH_PROFILE-systempart"
+[ "$STANDARD_MTP" = 0 ] || PATCH_PROFILE="$PATCH_PROFILE-standard-mtp"
 [ "$LLVM_BUILD_FIXES" = 0 ] || PATCH_PROFILE="$PATCH_PROFILE-llvm-build-fixes"
 if [ -e "$SENTINEL" ]; then
     was="$(cat "$SENTINEL" 2>/dev/null || echo unknown)"
@@ -402,6 +405,23 @@ if new not in s:
     assert s.count(old) == 1, "CONFIG_CMDLINE line not found exactly once"
     open(p, 'w').write(s.replace(old, new))
 print("I: CONFIG_CMDLINE carries systempart=/dev/disk/by-partlabel/system")
+PY
+fi
+
+# --- standard MTP driver (optional) ------------------------------------------
+# Samsung's f_mtp_samsung.c creates /dev/usb_mtp_gadget with private ioctls.
+# Ubuntu Touch's mtp-server needs the standard f_mtp.c (/dev/mtp_usb), which
+# the Makefile builds when this option is off.
+if [ "$STANDARD_MTP" = 1 ]; then
+    python3 - "$SRC/build.sh" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+anchor = '} >> "$BUILD_CONFIG_DIR/$BUILD_DEVICE_TMP_CONFIG"'
+line = '    echo "# CONFIG_USB_ANDROID_SAMSUNG_MTP is not set"\n'
+if line not in s:
+    assert s.count(anchor) == 1, "config block not found exactly once"
+    open(p, 'w').write(s.replace(anchor, line + anchor))
+print("I: standard MTP gadget driver selected")
 PY
 fi
 
@@ -474,6 +494,10 @@ if [ "$PROFILE" = full ]; then
     }
 fi
 
+if [ "$STANDARD_MTP" = 1 ] && ! grep -qx "# CONFIG_USB_ANDROID_SAMSUNG_MTP is not set" "$SRC/.config"; then
+    echo "E: --standard-mtp did not reach the kernel config." >&2; exit 1
+fi
+
 # --- collect and check --------------------------------------------------------
 # `build.sh -v recovery` produces out/Image and nothing else. Assembling a
 # bootable image from it needs an initramfs, which is distro-specific and
@@ -522,6 +546,7 @@ pidfd_wait=$PIDFD_WAIT
 runtime_firmware=$RUNTIME_FIRMWARE
 llvm_ias=$LLVM_IAS_BUILD
 systempart=$SYSTEMPART
+standard_mtp=$STANDARD_MTP
 llvm_build_fixes=$LLVM_BUILD_FIXES
 linker_from=$LINKER_FROM
 rt_group_sched=$(if grep -q "^CONFIG_RT_GROUP_SCHED=y$" "$SRC/.config"; then echo y; else echo n; fi)
